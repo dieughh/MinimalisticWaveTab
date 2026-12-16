@@ -1,6 +1,6 @@
 {
   "name": "minimalistic-wave-tab",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "private": true,
   "type": "module",
   "description": "Минималистичный вид новой вкладки «Моя волна».",

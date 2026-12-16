@@ -53,14 +53,16 @@ export function createWaveControls(api: AddonApi, lyrics?: { toggle: () => void;
     }
 
     function refresh(root: HTMLElement) {
+        const controls = root.querySelector<HTMLElement>('[class*="VibePlayerControls_root"]') ??
+            root.querySelector<HTMLElement>('[class*="AlbumCover_root"]:has([data-test-id="PLAY_BUTTON"])')
         for (const button of owned) {
-            if (!button.isConnected) {
+            // Responsive React layouts can retain the album container after moving
+            // native controls elsewhere. Remove our old pair even if still connected.
+            if (!button.isConnected || button.parentElement !== controls) {
                 button.remove()
                 owned.delete(button)
             }
         }
-        const controls = root.querySelector<HTMLElement>('[class*="VibePlayerControls_root"]') ??
-            root.querySelector<HTMLElement>('[class*="AlbumCover_root"]:has([data-test-id="PLAY_BUTTON"])')
         if (!controls) return
         const reference = controls.querySelector<HTMLButtonElement>('button[class*="VibePlayerControls_skipButton"]:not([data-mwt-control]):not([data-pc-vibe-action])') ??
             controls.querySelector<HTMLButtonElement>('button:not([data-mwt-control]):not([data-pc-vibe-action])')

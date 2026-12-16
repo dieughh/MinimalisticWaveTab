@@ -41,6 +41,32 @@ export function introCountdown(lines: LyricLine[], position: number) {
     return remaining > 0 && remaining <= 3000 ? Math.ceil(remaining / 1000) : 0
 }
 
+// PulseSync's local LRCLIB selection is tied to a track ID, not its display title.
+export function readSelectedLyrics(doc: Document, trackId: string, duration: number): SyncedLyrics | null {
+    const raw = doc.getElementById('lrclib-local-lyrics-v1')?.getAttribute('content')
+    if (!raw || raw.length > 524288 || !trackId) return null
+    try {
+        const payload = JSON.parse(raw)
+        if (typeof payload.trackId !== 'string' && typeof payload.trackId !== 'number') return null
+        if (String(payload.trackId).split(':')[0] !== trackId.split(':')[0] || !Array.isArray(payload.lines)) return null
+        const lines: LyricLine[] = []
+        for (const entry of payload.lines.slice(0, 2000)) {
+            if (!entry || typeof entry.text !== 'string') continue
+            if (Array.isArray(entry.words) && entry.words.length) return null
+            if (!Number.isFinite(entry.startMs) || entry.startMs < 0 || entry.startMs >= duration) continue
+            const text = entry.text.trim()
+            const gap = /^\[instrumental break\]$/i.test(text)
+            if (/^\[[^\]\r\n]+\]$/.test(text) && !gap) continue
+            const end = Number.isFinite(entry.endMs) && entry.endMs > entry.startMs ? Math.min(entry.endMs, duration) : duration
+            lines.push({ text: gap ? '' : text, start: entry.startMs, end })
+        }
+        lines.sort((a, b) => a.start - b.start)
+        lines.forEach((line, i) => { line.end = Math.min(line.end, lines[i + 1]?.start ?? duration) })
+        const valid = lines.filter(line => line.end > line.start)
+        return valid.some(line => line.text) ? { id: 0, lines: valid } : null
+    } catch { return null }
+}
+
 export function activeLine(lines: LyricLine[], position: number) {
     let low = 0, high = lines.length - 1, result = -1
     while (low <= high) {

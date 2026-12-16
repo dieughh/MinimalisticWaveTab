@@ -12,7 +12,7 @@ for (const name of ['lyrics-data', 'lyrics-source']) {
     const { code } = await transformWithOxc(readFileSync(`src/${name}.ts`, 'utf8'), `${name}.ts`)
     writeFileSync(path.join(temp, name + '.mjs'), code.replaceAll("'./lyrics-data'", "'./lyrics-data.mjs'").replaceAll('"./lyrics-data"', '"./lyrics-data.mjs"'))
 }
-const { parseLyrics, activeLine, introCountdown } = await import(pathToFileURL(path.join(temp, 'lyrics-data.mjs')))
+const { parseLyrics, activeLine, introCountdown, readSelectedLyrics } = await import(pathToFileURL(path.join(temp, 'lyrics-data.mjs')))
 const { createLyricsSource, withoutFilmCredit } = await import(pathToFileURL(path.join(temp, 'lyrics-source.mjs')))
 
 const fixture = { id: 1, trackName: 'Fixture', artistName: 'Tester', albumName: 'Album', duration: 100, hasWordSync: false, syncedLyrics: '[00:00] One two\n[00:02] Next line\n[00:04] ' }
@@ -65,6 +65,39 @@ const limited = createLyricsSource({ setTimeout: timer, net: { fetch: async () =
 await assert.rejects(limited.load(signature, new AbortController().signal))
 assert.equal(await limited.load(signature, new AbortController().signal), null)
 assert.equal(limitedCalls, 1, 'do not retry inside Retry-After')
+
+let hostCalls = 0, fallbackCalls = 0
+const byId = createLyricsSource({ setTimeout: timer, resources: { getLyrics: async (id, format) => {
+    hostCalls++; assert.equal(id, '17:album'); assert.equal(format, 'LRC')
+    return '[00:01] Found by track ID'
+} }, net: { fetch: async () => { fallbackCalls++; return response(fixture) } } })
+const byIdTrack = { ...signature, id: '17:album' }
+assert.equal((await byId.load(byIdTrack, new AbortController().signal)).lines[0].text, 'Found by track ID')
+await byId.load(byIdTrack, new AbortController().signal)
+assert.equal(hostCalls, 1)
+assert.equal(fallbackCalls, 0, 'successful ID lookup must not search LRCLIB')
+const hostFallback = createLyricsSource({ setTimeout: timer, resources: { getLyrics: async () => 'Untimed text' }, net: { fetch: async () => response(fixture) } })
+assert.equal((await hostFallback.load(byIdTrack, new AbortController().signal)).lines[0].text, 'One two', 'untimed host lyrics must fall back to synced LRCLIB')
+const hostFailure = createLyricsSource({ setTimeout: timer, resources: { getLyrics: async () => { throw new Error('unavailable') } }, net: { fetch: async () => response(fixture) } })
+assert.equal((await hostFailure.load(byIdTrack, new AbortController().signal)).lines[0].text, 'One two')
+let lateHost
+const abortHost = createLyricsSource({ setTimeout: timer, resources: { getLyrics: () => new Promise(resolve => { lateHost = resolve }) } })
+const hostController = new AbortController()
+const cancelledHost = abortHost.load(byIdTrack, hostController.signal)
+await Promise.resolve(); hostController.abort()
+await assert.rejects(cancelledHost, { name: 'AbortError' })
+lateHost('[00:00] Stale host result')
+let selection = { trackId: '17', lines: [{ text: '[Verse]', startMs: 0 }, { text: 'Selected line', startMs: 1000, endMs: 2000 }, { text: '[Instrumental Break]', startMs: 2000, endMs: 3000 }] }
+const selectionDoc = { getElementById: () => ({ getAttribute: () => JSON.stringify(selection) }) }
+assert.equal(readSelectedLyrics(selectionDoc, '17:album', 100000).lines[0].text, 'Selected line')
+assert.equal(readSelectedLyrics(selectionDoc, '18', 100000), null, 'local lyrics must belong to this track')
+assert.equal(readSelectedLyrics(selectionDoc, '17', 100000).lines[1].text, '')
+const localSource = createLyricsSource({ setTimeout: timer, resources: { getLyrics: async () => { throw new Error('local lyrics must win') } } }, selectionDoc)
+assert.equal((await localSource.load(byIdTrack, new AbortController().signal)).lines[0].text, 'Selected line')
+selection = { trackId: '17', lines: [{ text: 'Untimed' }] }
+assert.equal(readSelectedLyrics(selectionDoc, '17', 100000), null)
+selection = { trackId: '17', lines: [{ text: 'Word sync', startMs: 0, words: [{ text: 'Word', startMs: 0 }] }] }
+assert.equal(readSelectedLyrics(selectionDoc, '17', 100000), null, 'word-synchronized local lyrics remain disabled')
 
 const window = new Window({ url: 'https://music.yandex.ru/', settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true } })
 const { document } = window
@@ -194,6 +227,17 @@ assert.equal(countdown.hidden, true)
 assert.equal(root.querySelector('[data-line="1"]').dataset.state, 'active')
 emit({ progress: { position: 2 } }); flush()
 assert.equal(countdown.textContent, '3', 'seeking back must restore countdown')
+const localMeta = document.createElement('meta')
+localMeta.id = 'lrclib-local-lyrics-v1'
+localMeta.setAttribute('content', JSON.stringify({ trackId: 'intro', lines: [{ text: 'Chosen local line', startMs: 1000, endMs: 9000 }] }))
+document.head.append(localMeta)
+document.dispatchEvent(new window.Event('lrclib-local:lyrics'))
+await wait(15); flush()
+assert.equal(root.querySelector('.ps-mwt-lyric-text').textContent, 'Chosen local line', 'local selection event must refresh the current lyrics')
+localMeta.remove()
+document.dispatchEvent(new window.Event('lrclib-local:lyrics'))
+await wait(15); flush()
+assert.equal(root.querySelectorAll('.ps-mwt-lyric-text')[1].textContent, 'First line', 'clearing local selection must restore the cached track lyrics')
 emit({ track: { ...snapshot.track, id: 'plain', title: 'Plain' }, progress: { position: 0 } })
 await wait(40); flush()
 assert.equal(button.disabled, true, 'plain-only records must not activate the lyrics button')

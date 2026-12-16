@@ -10,9 +10,10 @@ const metadata = JSON.parse(readFileSync(new URL('metadata.json', buildDir), 'ut
 assert.equal(metadata.id, config.id)
 assert.equal(metadata.type, 'web-addon')
 assert.equal(metadata.cssScope, 'global')
+assert.equal(metadata.settings.sections.flatMap(section => section.items).find(item => item.id === 'floatingSidebar').defaultValue, false)
 assert.deepEqual(
     metadata.settings.sections.flatMap(section => section.items.map(item => item.id)),
-    ['playerWidth', 'coverOffsetX', 'animationScale', 'animationEnabled', 'animationLeftOffset', 'animationTopOffset'],
+    ['floatingSidebar', 'playerWidth', 'coverOffsetX', 'animationScale', 'animationEnabled', 'animationLeftOffset', 'animationTopOffset'],
 )
 
 async function checkLayout({ lite = false, width = 1400, delayed = false, modern = true, mobile = false } = {}) {
@@ -141,6 +142,18 @@ async function checkLayout({ lite = false, width = 1400, delayed = false, modern
         controls.insertBefore(native, next)
         await flushMutations()
         flushFrames()
+        if (mobile) {
+            const desktop = document.createElement('div')
+            desktop.className = 'VibePlayerControls_root__resized'
+            desktop.innerHTML = '<button>Previous</button><button>Play</button>'
+            root.querySelector('[class*="VibePage_playerBlock"]').append(desktop)
+            await flushMutations(); flushFrames()
+            assert.equal(controls.querySelectorAll('[data-mwt-control]').length, 0, 'old mobile container must not retain floating buttons')
+            assert.equal(root.querySelectorAll('[data-mwt-control]').length, 2, 'only the active control row may own buttons')
+            desktop.remove()
+            await flushMutations(); flushFrames()
+            assert.equal(controls.querySelectorAll('[data-mwt-control]').length, 2, 'mobile controls must return without duplicates')
+        }
     }
     const animation = root.querySelector(modern || lite ? '[class*="VibeWidgetAnimation_root"]' : 'canvas:not(.cbg-pixel-canvas)')
     assert.equal(animation.parentElement, root.querySelector('[class*="VibePage_textContainer"]'), 'React must retain ownership of animation nodes')
@@ -266,4 +279,104 @@ await checkLayout({ modern: false })
 await checkLayout({ lite: true })
 await checkLayout({ width: 650, delayed: true })
 await checkLayout({ width: 650, modern: false, mobile: true })
+
+// PulseSync keeps side-control wrappers even when improvedWaveLayout is off.
+// Its display:contents then exposes the like button to the old seven-column grid.
+const groupedWindow = new Window()
+const groupedDoc = groupedWindow.document
+const groupedStyle = groupedDoc.createElement('style')
+groupedStyle.textContent = '.PulseSync_waveSideControls { display: contents; }\n' + readFileSync(new URL('script.css', buildDir), 'utf8')
+groupedDoc.head.append(groupedStyle)
+groupedDoc.body.innerHTML = '<main data-mwt-active><div class="VibePlayerBar_progress__test"><div class="PulseSync_waveSideControls"><button>Volume</button></div><div>Track</div><div class="PulseSync_waveSideControls"><button data-test-id="LIKE_BUTTON">Like</button></div></div></main>'
+const groupedProgress = groupedDoc.querySelector('[class*="VibePlayerBar_progress"]')
+for (const improved of [false, true]) {
+    groupedProgress.classList.toggle('PulseSync_waveProgress_improved', improved)
+    assert.equal(groupedWindow.getComputedStyle(groupedProgress).gridTemplateColumns.replaceAll(' ', ''), 'autominmax(0,1fr)auto')
+    assert.equal(groupedWindow.getComputedStyle(groupedProgress.firstElementChild).display, 'flex')
+    assert.equal(groupedWindow.getComputedStyle(groupedProgress.querySelector('[data-test-id="LIKE_BUTTON"]')).width, '48px')
+}
+await groupedWindow.happyDOM.close()
+
+const sidebarWindow = new Window({ settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true } })
+const sidebarDoc = sidebarWindow.document
+sidebarWindow.__PULSESYNC_WEB_HOST__ = { React: {}, apiVersion: 1, capabilities: metadata.requirements.capabilities }
+sidebarDoc.body.innerHTML = '<div class="NavbarDesktop_root__test"><a data-test-id="NAVBAR_NAVIGATION_ITEM_HOME"><svg><use href="/icons/sprite.svg#navigationMyVibe_xs"></use></svg></a><a data-test-id="NAVBAR_NAVIGATION_ITEM_SEARCH"><svg><use href="/icons/sprite.svg#navigationSearch_xs"></use></svg></a><a data-test-id="NAVBAR_NAVIGATION_ITEM_COLLECTION"><svg><use href="/icons/sprite.svg#navigationCollection_xs"></use></svg></a><button class="UserID-Account" aria-label="Ваш профиль"></button></div>'
+const profile = sidebarDoc.querySelector('.UserID-Account'), profileParent = profile.parentElement
+profile.innerHTML = '<div class="UserID-Avatar"><img src="https://example.com/avatar.png"></div>'
+const pinnedWave = sidebarDoc.createElement('div')
+pinnedWave.dataset.testId = 'PIN_ITEM'; pinnedWave.setAttribute('aria-label', 'Моя волна Тест')
+pinnedWave.innerHTML = '<img src="https://example.com/wave.png"><button data-test-id="PLAY_BUTTON">Play</button>'
+profileParent.append(pinnedWave)
+let pinClicks = 0
+pinnedWave.querySelector('button').addEventListener('click', () => pinClicks++)
+let sidebarValues = { floatingSidebar: false }, searchClicks = 0, profileClicks = 0, navigationIntents = 0
+profile.addEventListener('click', () => { profileClicks++; profile.setAttribute('aria-expanded', 'true') })
+sidebarDoc.querySelector('[data-test-id="NAVBAR_NAVIGATION_ITEM_SEARCH"]').addEventListener('mouseover', () => navigationIntents++)
+sidebarDoc.querySelector('[data-test-id="NAVBAR_NAVIGATION_ITEM_SEARCH"]').addEventListener('click', () => searchClicks++)
+const sidebarListeners = new Set(), sidebarCleanups = []
+sidebarWindow.eval(script)
+const sidebarStop = sidebarWindow.__PULSESYNC_ADDON_QUEUE__[0]({}).activate({
+    addonId: config.id,
+    settings: { getCurrent: () => sidebarValues, onChange: fn => { sidebarListeners.add(fn); return () => sidebarListeners.delete(fn) } },
+    client: {},
+    onCleanup: fn => sidebarCleanups.push(fn),
+    listen: (target, name, fn, options) => { target.addEventListener(name, fn, options); const off = () => target.removeEventListener(name, fn, options); sidebarCleanups.push(off); return off },
+    setTimeout: (fn, delay) => { const timer = setTimeout(fn, delay); return () => clearTimeout(timer) },
+})
+const settleSidebar = () => new Promise(resolve => setTimeout(resolve, 40))
+assert.equal(sidebarDoc.querySelector('.ps-mwt-sidebar'), null, 'floating sidebar must be off by default')
+for (let cycle = 0; cycle < 2; cycle++) {
+    sidebarValues = { floatingSidebar: true }; sidebarListeners.forEach(fn => fn(sidebarValues)); await settleSidebar()
+    assert.equal(sidebarDoc.querySelectorAll('.ps-mwt-sidebar').length, 1)
+    if (cycle === 1) {
+        assert.equal(sidebarDoc.querySelector('.ps-mwt-sidebar').style.left, '316px', 'position must survive disabling and enabling the panel')
+        assert.equal(sidebarDoc.querySelector('.ps-mwt-sidebar').style.top, '300px')
+    }
+    const expand = sidebarDoc.querySelector('.ps-mwt-sidebar-expand')
+    expand.click()
+    assert.equal(expand.getAttribute('aria-expanded'), 'true')
+    assert.equal(sidebarDoc.querySelector('.ps-mwt-sidebar-pins').hidden, false)
+    assert.equal(sidebarDoc.querySelectorAll('[data-mwt-sidebar-pin]').length, 1)
+    sidebarDoc.querySelector('[data-mwt-sidebar-pin]').click()
+    assert.equal(pinClicks, cycle + 1, 'pinned wave must use its native play handler')
+    expand.click()
+    assert.equal(sidebarDoc.querySelector('.ps-mwt-sidebar-pins').hidden, true)
+    assert.equal(sidebarDoc.querySelector('[data-mwt-sidebar-action="search"] use').getAttribute('href'), '/icons/sprite.svg#navigationSearch_xs')
+    sidebarDoc.querySelector('[data-mwt-sidebar-action="search"]').dispatchEvent(new sidebarWindow.MouseEvent('mouseenter'))
+    assert.equal(navigationIntents, cycle + 1, 'hover must trigger native navigation prefetch')
+    assert.equal(sidebarDoc.querySelector('[data-mwt-sidebar-action="profile"] img').getAttribute('src'), 'https://example.com/avatar.png')
+    sidebarDoc.querySelector('[data-mwt-sidebar-action="profile"]').click()
+    await settleSidebar()
+    assert.equal(sidebarDoc.querySelector('[data-mwt-sidebar-action="profile"]').getAttribute('aria-expanded'), 'true')
+    sidebarDoc.querySelector('[data-mwt-sidebar-action="search"]').click()
+    assert.equal(sidebarDoc.querySelector('[data-mwt-sidebar-action="player"]'), null, 'floating sidebar must contain only native navigation actions')
+    assert.equal(profile.parentElement, profileParent, 'native account button must retain React ownership')
+    const nativeSearch = sidebarDoc.querySelector('[data-test-id="NAVBAR_NAVIGATION_ITEM_SEARCH"]')
+    nativeSearch.setAttribute('aria-current', 'page'); await settleSidebar()
+    assert.equal(sidebarDoc.querySelector('[data-mwt-sidebar-action="search"]').getAttribute('aria-current'), 'page')
+    const floating = sidebarDoc.querySelector('.ps-mwt-sidebar')
+    if (cycle === 0) {
+        floating.getBoundingClientRect = () => ({ left: parseFloat(floating.style.left) || 16, top: parseFloat(floating.style.top) || 100, width: 64, height: 344 })
+        const grip = floating.querySelector('.ps-mwt-sidebar-drag')
+        floating.style.left = '16px'; floating.style.top = '100px'
+        assert.equal(grip.querySelector('use').getAttribute('href'), '/icons/sprite.svg#dragDots_xxs')
+        grip.dispatchEvent(new sidebarWindow.PointerEvent('pointerdown', { pointerId: 7, button: 0, clientX: 50, clientY: 200 }))
+        sidebarWindow.dispatchEvent(new sidebarWindow.PointerEvent('pointermove', { pointerId: 7, clientX: 350, clientY: 400 }))
+        assert.equal(floating.style.left, '316px')
+        assert.equal(floating.style.top, '300px')
+        sidebarWindow.dispatchEvent(new sidebarWindow.PointerEvent('pointerup', { pointerId: 7 }))
+        assert(sidebarWindow.localStorage.getItem('mwt-floating-sidebar-position-v1'), 'dragged position must be saved')
+    }
+    sidebarValues = { floatingSidebar: false }; sidebarListeners.forEach(fn => fn(sidebarValues)); await settleSidebar()
+    assert.equal(sidebarDoc.querySelector('.ps-mwt-sidebar'), null)
+    assert.equal(sidebarDoc.documentElement.hasAttribute('data-mwt-floating-sidebar'), false)
+}
+assert.equal(searchClicks, 2)
+assert.equal(profileClicks, 2, 'profile must invoke the original account button')
+sidebarValues = { floatingSidebar: true }; sidebarListeners.forEach(fn => fn(sidebarValues)); await settleSidebar()
+sidebarStop(); sidebarCleanups.forEach(fn => fn()); await settleSidebar()
+assert.equal(sidebarDoc.querySelector('.ps-mwt-sidebar'), null)
+assert.equal(sidebarListeners.size, 0)
+assert.equal(profile.parentElement, profileParent)
+await sidebarWindow.happyDOM.close()
 console.log('OK: manifest, settings, canvas/Lite Mode, narrow layout, delayed mount, scoped styles, navigation, cleanup and reactivation')

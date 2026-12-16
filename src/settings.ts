@@ -2,6 +2,17 @@ import { defineAddonSettings } from '@pulsesync/addon-sdk'
 
 export const settings = defineAddonSettings([
     {
+        title: 'Боковая панель',
+        items: {
+            floatingSidebar: {
+                type: 'boolean',
+                name: 'Плавающая боковая панель',
+                description: 'Компактная панель со штатными разделами Яндекс Музыки и профилем. Скрыта в полноэкранном плеере.',
+                default: false,
+            },
+        },
+    },
+    {
         title: 'Плеер',
         items: {
             playerWidth: {

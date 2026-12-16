@@ -2,7 +2,7 @@
     "id": "496f02ef-8227-45d4-9e92-06048c8e4322",
     "name": "Minimalistic Wave Tab",
     "description": "Минималистичный вид новой вкладки «Моя волна».",
-    "version": "2.0.1",
+    "version": "2.0.2",
     "author": "dieugh",
     "type": "web-addon",
     "image": "logo.png",
@@ -24,12 +24,26 @@
             "lifecycle-v1",
             "async-start-v1",
             "net-per-addon-v1",
+            "resource-read-v1",
             "typed-settings-v1"
         ]
     },
     "cssScope": "global",
     "settings": {
         "sections": [
+            {
+                "title": "Боковая панель",
+                "items": [
+                    {
+                        "id": "floatingSidebar",
+                        "name": "Плавающая боковая панель",
+                        "description": "Компактная панель со штатными разделами Яндекс Музыки и профилем. Скрыта в полноэкранном плеере.",
+                        "value": false,
+                        "defaultValue": false,
+                        "type": "button"
+                    }
+                ]
+            },
             {
                 "title": "Плеер",
                 "items": [

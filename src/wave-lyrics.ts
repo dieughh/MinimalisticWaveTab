@@ -5,7 +5,7 @@ import { createLyricsSource, type TrackSignature } from './lyrics-source'
 type Snapshot = Awaited<ReturnType<AddonApi['player']['getSnapshot']>>
 
 export function createWaveLyrics(api: AddonApi) {
-    const source = createLyricsSource(api)
+    const source = createLyricsSource(api, document)
     let stopped = false, wanted = false, loading = false
     let root: HTMLElement | null = null, panel: HTMLDivElement | null = null, rail: HTMLDivElement | null = null
     let data: SyncedLyrics | null = null, rendered: SyncedLyrics | null = null
@@ -68,7 +68,7 @@ export function createWaveLyrics(api: AddonApi) {
             button.setAttribute('aria-disabled', String(!data))
             button.setAttribute('aria-pressed', String(open))
             button.setAttribute('aria-label', open ? 'Скрыть текстомузыку' : 'Показать текстомузыку')
-            button.title = loading ? 'Поиск синхронизированного текста в LRCLIB' : !data ? 'Синхронизированный текст в LRCLIB не найден' : open ? 'Скрыть текстомузыку' : 'Показать текстомузыку'
+            button.title = loading ? 'Поиск синхронизированного текста' : !data ? 'Синхронизированный текст не найден' : open ? 'Скрыть текстомузыку' : 'Показать текстомузыку'
         }
         if (open) { render(); startClock() }
         else { cancelAnimationFrame(frame); frame = 0; resetBrowsing(); stopScroll() }
@@ -227,44 +227,51 @@ export function createWaveLyrics(api: AddonApi) {
         syncButton()
     }
 
-    async function snapshot(value: Snapshot) {
+    async function snapshot(value: Snapshot, reload = false) {
         if (stopped) return
         const track = value.track
         const progress = typeof value.progress === 'number' ? value.progress : value.progress?.position ?? 0
         const nextDuration = Number(track?.durationMs) || (value.duration ?? (typeof value.progress === 'object' ? value.progress?.duration : null) ?? 0) * 1000
         const artists = track?.artists?.map(artist => artist.name ?? '').filter(Boolean) ?? []
-        const signature: TrackSignature = { title: String(track?.title ?? '') + (track?.version ? ` (${track.version})` : ''), artist: artists[0] ?? '', artists, album: track?.albums?.[0]?.title ?? '', duration: nextDuration }
+        const signature: TrackSignature = { id: track ? String(track.id) : undefined, title: String(track?.title ?? '') + (track?.version ? ` (${track.version})` : ''), artist: artists[0] ?? '', artists, album: track?.albums?.[0]?.title ?? '', duration: nextDuration }
         const nextKey = track ? JSON.stringify([track.id, signature]) : ''
         // Ignore snapshots still carrying the old position until the clicked seek arrives.
         if (pendingSeek && pendingSeek.key === nextKey && performance.now() < pendingSeek.until && Math.abs(now() - progress * 1000) > 750) return
         pendingSeek = null
         position = progress * 1000; sampledAt = performance.now(); playing = value.isPlaying
         duration = nextDuration
-        if (nextKey !== key) {
+        if (nextKey !== key || reload) {
             key = nextKey; const request = ++generation
             controller?.abort(); controller = new AbortController()
             data = null; rendered = null; loading = !!track; currentLine = -2
             syncButton()
-            if (!track || !signature.title || !signature.artist || !Number.isFinite(duration) || duration <= 0) { loading = false; syncButton(); return }
+            if (!track || !Number.isFinite(duration) || duration <= 0) { loading = false; syncButton(); return }
             try {
                 const result = await source.load(signature, controller.signal)
                 if (stopped || request !== generation) return
                 data = result
             } catch (error) {
                 if (stopped || request !== generation) return
-                if (!(error instanceof DOMException && error.name === 'AbortError')) api.logger?.warn('LRCLIB: не удалось загрузить синхронизированный текст', error)
+                if (!(error instanceof DOMException && error.name === 'AbortError')) api.logger?.warn('Не удалось загрузить синхронизированный текст', error)
             }
             loading = false; syncButton(); if (wanted && data) { render(); update(true) }
         } else { update(); startClock() }
     }
 
     let unsubscribe: (() => void) | undefined
-    if (typeof api.player?.onChange === 'function' && typeof api.net?.fetch === 'function') {
+    if (typeof api.player?.onChange === 'function' && (typeof api.resources?.getLyrics === 'function' || typeof api.net?.fetch === 'function')) {
         unsubscribe = api.player.onChange(value => { void snapshot(value) })
         void api.player.getSnapshot().then(value => { if (!key) void snapshot(value) }).catch(() => {})
     }
     const visibility = () => { if (document.hidden) { cancelAnimationFrame(frame); frame = 0 } else startClock() }
     document.addEventListener('visibilitychange', visibility)
+    const localLyricsChanged = () => {
+        const previous = key
+        void api.player.getSnapshot().then(value => {
+            if (!stopped && key === previous) void snapshot(value, true)
+        }).catch(() => {})
+    }
+    document.addEventListener('lrclib-local:lyrics', localLyricsChanged)
 
     return {
         refresh, layout,
@@ -277,6 +284,7 @@ export function createWaveLyrics(api: AddonApi) {
             window.removeEventListener('touchend', pointerEnd)
             window.removeEventListener('touchcancel', pointerEnd)
             cancelAnimationFrame(frame); document.removeEventListener('visibilitychange', visibility)
+            document.removeEventListener('lrclib-local:lyrics', localLyricsChanged)
             root?.removeAttribute('data-mwt-lyrics'); panel?.remove(); source.clear()
             root = null; panel = null; rail = null; rows = []; countdown = null
         },

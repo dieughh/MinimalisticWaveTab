@@ -1,7 +1,7 @@
 import type { AddonApi } from '@pulsesync/addon-sdk'
-import { normalizeTitle, parseLyrics, type LyricsRecord, type SyncedLyrics } from './lyrics-data'
+import { normalizeTitle, parseLyrics, readSelectedLyrics, type LyricsRecord, type SyncedLyrics } from './lyrics-data'
 
-export type TrackSignature = { title: string; artist: string; artists: string[]; album: string; duration: number }
+export type TrackSignature = { id?: string; title: string; artist: string; artists: string[]; album: string; duration: number }
 type CacheEntry = { value: SyncedLyrics | null; until: number }
 
 // Remove only soundtrack credits; live, remix and other recording versions stay intact.
@@ -9,10 +9,31 @@ export function withoutFilmCredit(title: string) {
     return title.replace(/\s*(?:[-–—]\s*)?(?:\(\s*)?(?:из\s+(?:(?:кино)?фильма|сериала|мультфильма)|from\s+(?:(?:the|a)\s+)?(?:film|movie|series|motion\s+picture))\s+(?:«[^»]+»|“[^”]+”|"[^"]+"|[^()]+)\s*\)?\s*$/iu, '').trim() || title
 }
 
-export function createLyricsSource(api: AddonApi) {
+export function createLyricsSource(api: AddonApi, doc?: Document) {
     const cache = new Map<string, CacheEntry>()
     let nextRequest = 0
-    const headers = { 'X-User-Agent': 'MinimalisticWaveTab/2.0.1 (https://github.com/dieughh/MinimalisticWaveTab)' }
+    const headers = { 'X-User-Agent': 'MinimalisticWaveTab/2.0.2 (https://github.com/dieughh/MinimalisticWaveTab)' }
+
+    async function hostLyrics(track: TrackSignature, signal: AbortSignal) {
+        if (!track.id || typeof api.resources?.getLyrics !== 'function') return null
+        // The host request has no AbortSignal argument. Stop waiting on track changes
+        // or a timeout, without letting its eventual reply update another track.
+        return new Promise<SyncedLyrics | null>((resolve, reject) => {
+            let finished = false
+            let cancel: (() => void) | undefined
+            const finish = (text: string | null, aborted = false) => {
+                if (finished) return
+                finished = true; cancel?.(); signal.removeEventListener('abort', abort)
+                if (aborted) reject(new DOMException('Aborted', 'AbortError'))
+                else resolve(parseLyrics({ syncedLyrics: text }, track.duration))
+            }
+            const abort = () => finish(null, true)
+            signal.addEventListener('abort', abort, { once: true })
+            if (signal.aborted) { abort(); return }
+            cancel = api.setTimeout(() => finish(null), 8000)
+            Promise.resolve().then(() => api.resources.getLyrics(track.id!, 'LRC')).then(text => finish(text), () => finish(null))
+        })
+    }
 
     async function request(path: string, signal: AbortSignal) {
         const delay = nextRequest - Date.now()
@@ -46,12 +67,25 @@ export function createLyricsSource(api: AddonApi) {
     }
 
     async function load(track: TrackSignature, signal: AbortSignal): Promise<SyncedLyrics | null> {
+        signal.throwIfAborted()
+        const selected = doc && track.id ? readSelectedLyrics(doc, track.id, track.duration) : null
+        if (selected) return selected
         const key = JSON.stringify(track)
         const hit = cache.get(key)
         if (hit && hit.until > Date.now()) return hit.value
+        let value = await hostLyrics(track, signal)
+        signal.throwIfAborted()
+        // A local selection may arrive while the host is resolving its lyrics.
+        const updated = doc && track.id ? readSelectedLyrics(doc, track.id, track.duration) : null
+        if (updated) return updated
+        if (value) {
+            cache.set(key, { value, until: Date.now() + 86400000 })
+            if (cache.size > 100) cache.delete(cache.keys().next().value!)
+            return value
+        }
+        if (typeof api.net?.fetch !== 'function' || !track.title || !track.artist) return null
         // Never queue requests behind a server rate limit while tracks are skipped.
         if (nextRequest - Date.now() > 1000) return null
-        let value: SyncedLyrics | null = null
         const titles = [...new Set([track.title, withoutFilmCredit(track.title)])]
         for (const title of titles) {
             const lookup = { ...track, title }
