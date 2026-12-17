@@ -12,7 +12,7 @@ export function withoutFilmCredit(title: string) {
 export function createLyricsSource(api: AddonApi, doc?: Document) {
     const cache = new Map<string, CacheEntry>()
     let nextRequest = 0
-    const headers = { 'X-User-Agent': 'MinimalisticWaveTab/2.0.2 (https://github.com/dieughh/MinimalisticWaveTab)' }
+    const headers = { 'X-User-Agent': 'MinimalisticWaveTab/2.0.3 (https://github.com/dieughh/MinimalisticWaveTab)' }
 
     async function hostLyrics(track: TrackSignature, signal: AbortSignal) {
         if (!track.id || typeof api.resources?.getLyrics !== 'function') return null

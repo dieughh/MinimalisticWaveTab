@@ -307,6 +307,11 @@ const pinnedWave = sidebarDoc.createElement('div')
 pinnedWave.dataset.testId = 'PIN_ITEM'; pinnedWave.setAttribute('aria-label', 'Моя волна Тест')
 pinnedWave.innerHTML = '<img src="https://example.com/wave.png"><button data-test-id="PLAY_BUTTON">Play</button>'
 profileParent.append(pinnedWave)
+const statsItem = sidebarDoc.createElement('li')
+statsItem.innerHTML = '<a id="ym-stats-button"><svg><use href="/icons/sprite.svg#headphones_xxs"></use></svg><span>Статистика</span></a>'
+profileParent.append(statsItem)
+let statsClicks = 0
+statsItem.querySelector('a').addEventListener('click', () => statsClicks++)
 let pinClicks = 0
 pinnedWave.querySelector('button').addEventListener('click', () => pinClicks++)
 let sidebarValues = { floatingSidebar: false }, searchClicks = 0, profileClicks = 0, navigationIntents = 0
@@ -336,6 +341,8 @@ for (let cycle = 0; cycle < 2; cycle++) {
     expand.click()
     assert.equal(expand.getAttribute('aria-expanded'), 'true')
     assert.equal(sidebarDoc.querySelector('.ps-mwt-sidebar-pins').hidden, false)
+    sidebarDoc.querySelector('[data-mwt-sidebar-action="statistics"]').click()
+    assert.equal(statsClicks, cycle + 1, 'statistics must invoke the original YM Time handler')
     assert.equal(sidebarDoc.querySelectorAll('[data-mwt-sidebar-pin]').length, 1)
     sidebarDoc.querySelector('[data-mwt-sidebar-pin]').click()
     assert.equal(pinClicks, cycle + 1, 'pinned wave must use its native play handler')
@@ -374,6 +381,8 @@ for (let cycle = 0; cycle < 2; cycle++) {
 assert.equal(searchClicks, 2)
 assert.equal(profileClicks, 2, 'profile must invoke the original account button')
 sidebarValues = { floatingSidebar: true }; sidebarListeners.forEach(fn => fn(sidebarValues)); await settleSidebar()
+statsItem.style.display = 'none'; await settleSidebar()
+assert.equal(sidebarDoc.querySelector('[data-mwt-sidebar-action="statistics"]'), null, 'respect YM Time setting that hides its sidebar button')
 sidebarStop(); sidebarCleanups.forEach(fn => fn()); await settleSidebar()
 assert.equal(sidebarDoc.querySelector('.ps-mwt-sidebar'), null)
 assert.equal(sidebarListeners.size, 0)

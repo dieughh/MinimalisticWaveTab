@@ -52,7 +52,9 @@ export function startFloatingSidebar(api: AddonApi) {
     function renderPins() {
         if (!pinsHost || !native) return
         const pins = [...native.querySelectorAll<HTMLElement>('[data-test-id="PIN_ITEM"]')]
-        const signature = pins.map((item, index) => JSON.stringify([pinKey(item, index), item.querySelector('img')?.outerHTML])).join('|')
+        const stats = native.querySelector<HTMLElement>('#ym-stats-button')
+        const statsVisible = !!stats && getComputedStyle(stats.closest('li') ?? stats).display !== 'none'
+        const signature = pins.map((item, index) => JSON.stringify([pinKey(item, index), item.querySelector('img')?.outerHTML])).join('|') + JSON.stringify([statsVisible, stats?.querySelector('svg')?.outerHTML])
         if (signature === pinsMarkup) return
         pinsMarkup = signature
         pinsHost.replaceChildren()
@@ -83,6 +85,17 @@ export function startFloatingSidebar(api: AddonApi) {
             const empty = document.createElement('span')
             empty.className = 'ps-mwt-sidebar-pins-empty'; empty.textContent = 'Пусто'
             empty.title = 'Нет закреплений'; pinsHost.append(empty)
+        }
+        if (statsVisible && stats) {
+            const button = document.createElement('button')
+            button.type = 'button'; button.dataset.mwtSidebarAction = 'statistics'
+            button.setAttribute('aria-label', 'Статистика'); button.title = 'Статистика'
+            const icon = stats.querySelector('svg')
+            if (icon) button.append(icon.cloneNode(true))
+            button.addEventListener('click', () => {
+                if (!stopped) native?.querySelector<HTMLElement>('#ym-stats-button')?.click()
+            })
+            pinsHost.append(button)
         }
     }
 
@@ -185,7 +198,7 @@ export function startFloatingSidebar(api: AddonApi) {
         const next = document.querySelector<HTMLElement>('[class*="NavbarDesktop_root"]')
         if (next !== native) {
             nativeObserver.disconnect(); native = next
-            if (native) nativeObserver.observe(native, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-current', 'aria-expanded', 'href', 'src', 'srcset'] })
+            if (native) nativeObserver.observe(native, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-current', 'aria-expanded', 'href', 'src', 'srcset', 'style'] })
         }
         if (!native || getComputedStyle(native).display === 'none') { remove(); return }
         if (!panel?.isConnected) {

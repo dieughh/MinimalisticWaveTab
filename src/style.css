@@ -1,5 +1,10 @@
 /* Keep page layout above generic theme overrides of direct Wave children. */
 /* Optional native-icon sidebar. The account button stays in its React tree. */
+/* YM Time explicitly makes its caption visible in the hidden native navigation. */
+html[data-mwt-floating-sidebar] #ym-stats-button,
+html[data-mwt-floating-sidebar] #ym-stats-button *,
+html[data-mwt-floating-sidebar] #ym-stats-tooltip { visibility: hidden !important; pointer-events: none !important; }
+html[data-mwt-floating-sidebar] #ym-stats-button { display: none !important; }
 /* Elevate the native menu's portal, not only its child inside a lower layer. */
 html [data-mwt-pin-menu-layer] { z-index: 1000 !important; }
 html[data-mwt-floating-sidebar] [class*='CommonLayout_root'] {
@@ -114,6 +119,7 @@ html[data-mwt-floating-sidebar] .ps-mwt-sidebar-pins-empty { font: 11px/1.3 var(
 html[data-mwt-floating-sidebar]:has([data-test-id='FULLSCREEN_PLAYER_MODAL']) .ps-mwt-sidebar { visibility: hidden !important; pointer-events: none !important; }
 html[data-mwt-floating-sidebar] .ps-mwt-sidebar button:disabled { opacity: 0.3; cursor: default; }
 html[data-mwt-floating-sidebar] .ps-mwt-sidebar svg { width: 24px; height: 24px; fill: currentColor; color: inherit; }
+html[data-mwt-floating-sidebar] .ps-mwt-sidebar svg[fill='none'] { fill: none; }
 html[data-mwt-floating-sidebar] .ps-mwt-sidebar button.ps-mwt-sidebar-profile { padding: 4px !important; }
 html[data-mwt-floating-sidebar] .ps-mwt-sidebar-profile .UserID-Avatar,
 html[data-mwt-floating-sidebar] .ps-mwt-sidebar-profile img { width: 40px; height: 40px; border-radius: 50%; }

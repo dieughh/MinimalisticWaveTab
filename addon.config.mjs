@@ -3,7 +3,7 @@ const addonConfig = {
     id: '496f02ef-8227-45d4-9e92-06048c8e4322',
     name: 'Minimalistic Wave Tab',
     description: 'Минималистичный вид новой вкладки «Моя волна».',
-    version: '2.0.2',
+    version: '2.0.3',
     author: 'dieugh',
     image: 'logo.png',
     banner: 'banner.png',
